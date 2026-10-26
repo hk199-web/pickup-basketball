@@ -565,6 +565,24 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
   </div>
 </div>
 
+<!-- NEUES PASSWORT (Link aus der Zurücksetzen-Mail) -->
+<div class="overlay" id="recovery-overlay">
+  <div class="sheet">
+    <div class="sheet-title">🔑 Neues Passwort festlegen</div>
+    <p style="font-size:.85rem;color:var(--text2);margin-bottom:14px">Wähle ein neues Passwort für dein Admin-Konto (mindestens 12 Zeichen).</p>
+    <form onsubmit="submitNewPassword(event)">
+      <input type="email" id="recovery-email" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+      <div class="form-group"><label class="form-label" for="recovery-pw1">Neues Passwort</label><input class="form-input" id="recovery-pw1" type="password" autocomplete="new-password" minlength="12"></div>
+      <div class="form-group"><label class="form-label" for="recovery-pw2">Passwort wiederholen</label><input class="form-input" id="recovery-pw2" type="password" autocomplete="new-password" minlength="12"></div>
+      <div class="pin-error" id="recovery-error"></div>
+      <div class="form-actions">
+        <button type="button" class="btn-cancel" onclick="cancelRecovery()">Abbrechen</button>
+        <button type="submit" class="btn-primary" id="recovery-btn">Passwort speichern</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- SAISON-VERWALTUNG -->
 <div class="overlay" id="season-overlay" onclick="if(event.target===this)closeSeasonForm()">
   <div class="sheet">
@@ -879,6 +897,58 @@ async function toggleAdmin(){
     openLogin();
   }
 }
+/* ---- Passwort zurücksetzen ----
+   Der Link aus der Mail führt mit einer Wiederherstellungs-Sitzung hierher. Supabase meldet das als
+   Ereignis PASSWORD_RECOVERY; dann erscheint das Fenster. Gespeichert wird per updateUser. */
+function openRecovery(){
+  document.getElementById('recovery-error').textContent='';
+  document.getElementById('recovery-pw1').value='';
+  document.getElementById('recovery-pw2').value='';
+  document.getElementById('login-overlay').classList.remove('open');
+  document.getElementById('recovery-overlay').classList.add('open');
+  setTimeout(()=>document.getElementById('recovery-pw1').focus(),240);
+  // Tokens aus der Adresszeile entfernen
+  try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}
+}
+async function cancelRecovery(){
+  document.getElementById('recovery-overlay').classList.remove('open');
+  document.getElementById('recovery-pw1').value=''; document.getElementById('recovery-pw2').value='';
+  // Wiederherstellungs-Sitzung beenden, damit niemand ohne neues Passwort angemeldet bleibt
+  await db.auth.signOut().catch(()=>{});
+  await refreshAdmin();
+}
+async function submitNewPassword(ev){
+  ev.preventDefault();
+  const pw1=document.getElementById('recovery-pw1').value, pw2=document.getElementById('recovery-pw2').value;
+  const err=document.getElementById('recovery-error'), btn=document.getElementById('recovery-btn');
+  if(pw1.length<12){err.textContent='Das Passwort braucht mindestens 12 Zeichen';return;}
+  if(pw1!==pw2){err.textContent='Die beiden Passwörter sind nicht gleich';return;}
+  btn.disabled=true; err.textContent='';
+  try{
+    const {error}=await db.auth.updateUser({password:pw1});
+    if(error){
+      err.textContent=/same|different/i.test(error.message)?'Bitte ein anderes Passwort als das bisherige wählen'
+        :/weak|short|least|pwned|compromised/i.test(error.message)?'Dieses Passwort ist zu schwach oder bekannt – bitte ein anderes wählen'
+        :'Passwort konnte nicht gespeichert werden – bitte Link neu anfordern';
+      console.error(error);
+      return;
+    }
+    document.getElementById('recovery-overlay').classList.remove('open');
+    document.getElementById('recovery-pw1').value=''; document.getElementById('recovery-pw2').value='';
+    await refreshAdmin();
+    showToast('Neues Passwort gespeichert ✓','success');
+  }catch(e){err.textContent='Verbindungsfehler – bitte erneut versuchen';console.error(e);}
+  finally{btn.disabled=false;}
+}
+/* Abgelaufenen oder bereits benutzten Link erkennen (Supabase hängt dann den Fehler an die Adresse) */
+function checkRecoveryLinkError(){
+  const h=location.hash||'';
+  if(/error_code=|error=access_denied/.test(h)){
+    showToast('Der Link ist abgelaufen oder wurde schon benutzt – bitte neue Mail anfordern','error');
+    try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}
+  }
+}
+
 function openLogin(){
   document.getElementById('login-error').textContent='';
   document.getElementById('login-password').value='';
@@ -2304,12 +2374,16 @@ function scheduleReload(){
 (async function(){
   registerServiceWorker();
   if(!db){setConn(false);updateAdminUI();showToast(DB_MISSING_MSG,'error');refreshBuilder();return;}
-  await refreshAdmin();
+  // Zuerst abonnieren: Das Ereignis PASSWORD_RECOVERY kommt beim Öffnen des Links aus der Mail,
+  // noch bevor der restliche Start durch ist.
   // Abmelden in einem anderen Tab oder abgelaufene Sitzung → Admin-Status neu prüfen.
   // (setTimeout: Supabase-Aufrufe direkt im Callback können hängen bleiben)
   db.auth.onAuthStateChange(ev=>{
-    if(ev==='SIGNED_OUT'||ev==='SIGNED_IN'||ev==='TOKEN_REFRESHED')setTimeout(refreshAdmin,0);
+    if(ev==='PASSWORD_RECOVERY')setTimeout(openRecovery,0);
+    else if(ev==='SIGNED_OUT'||ev==='SIGNED_IN'||ev==='TOKEN_REFRESHED')setTimeout(refreshAdmin,0);
   });
+  checkRecoveryLinkError();
+  await refreshAdmin();
   await loadSeasons();
   await renderPlayers();
   refreshBuilder();
