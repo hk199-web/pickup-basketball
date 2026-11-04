@@ -1,3 +1,8 @@
 # Private Notizen und Prüfberichte – Netlify würde sonst jede Datei öffentlich ausliefern
 *_sicherheitspruefung*.md
 *_lessons-learned.md
+
+# Startdateien für Claude und Codex/ChatGPT (enthalten Arbeitsnotizen, nie veröffentlichen)
+CLAUDE.md
+AGENTS.md
+*_uebergabe*.md

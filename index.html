@@ -2261,20 +2261,38 @@ async function renderStats(){
     const ranking=Object.values(pStats).filter(s=>s.games>0)
       .sort((a,b)=>(b.wins/b.games)-(a.wins/a.games)||b.games-a.games);
 
-    const duos={};
-    for(const m of matches)for(const t of m.match_teams||[]){
-      if(!t.result||t.result==='draw')continue;
-      const ids=(t.match_players||[]).filter(mp=>mp.player_id).map(mp=>mp.player_id);
-      for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
-        const key=[ids[i],ids[j]].sort().join('_');
-        if(!duos[key])duos[key]={ids:[ids[i],ids[j]].sort(),games:0,wins:0};
-        duos[key].games++;
-        if(t.result==='win')duos[key].wins++;
+    /* Beste Gruppen im selben Team (Größe 2, 3 oder 4); Unentschieden zählen nicht,
+       Gruppen müssen mindestens 2 gemeinsame Spiele haben. */
+    function topGroups(size){
+      const groups={};
+      for(const m of matches)for(const t of m.match_teams||[]){
+        if(!t.result||t.result==='draw')continue;
+        const ids=[...new Set((t.match_players||[]).filter(mp=>mp.player_id).map(mp=>mp.player_id))].sort();
+        if(ids.length<size)continue;
+        const pick=(start,cur)=>{
+          if(cur.length===size){
+            const key=cur.join('_');
+            if(!groups[key])groups[key]={ids:cur.slice(),games:0,wins:0};
+            groups[key].games++;
+            if(t.result==='win')groups[key].wins++;
+            return;
+          }
+          for(let i=start;i<ids.length;i++){cur.push(ids[i]);pick(i+1,cur);cur.pop();}
+        };
+        pick(0,[]);
       }
+      return Object.values(groups).filter(d=>d.games>=2)
+        .map(d=>({...d,wr:Math.round(d.wins/d.games*100),names:d.ids.map(id=>pMap[id]?dispName(pMap[id]):'?')}))
+        .sort((a,b)=>b.wr-a.wr||b.games-a.games).slice(0,5);
     }
-    const topDuos=Object.values(duos).filter(d=>d.games>=2)
-      .map(d=>({...d,wr:Math.round(d.wins/d.games*100),names:d.ids.map(id=>pMap[id]?dispName(pMap[id]):'?')}))
-      .sort((a,b)=>b.wr-a.wr||b.games-a.games).slice(0,5);
+    const topDuos=topGroups(2), topTrios=topGroups(3), topQuartets=topGroups(4);
+    const groupCard=(title,list)=>list.length?`<div class="stats-card"><div class="stats-card-header">${title}</div>
+        ${list.map(d=>`<div class="duo-row">
+          <div class="duo-names">${d.names.map(esc).join(' + ')}</div>
+          <div class="duo-stat">${d.wins}/${d.games}</div>
+          <div class="duo-winrate">${d.wr}%</div>
+        </div>`).join('')}
+      </div>`:'';
 
     if(ranking.length){
       html+=`<div class="stats-card"><div class="stats-card-header">🏆 Siegquoten</div>
@@ -2292,15 +2310,7 @@ async function renderStats(){
       </div>`;
     }
 
-    if(topDuos.length){
-      html+=`<div class="stats-card"><div class="stats-card-header">🤝 Beste Duos</div>
-        ${topDuos.map(d=>`<div class="duo-row">
-          <div class="duo-names">${d.names.map(esc).join(' + ')}</div>
-          <div class="duo-stat">${d.wins}/${d.games}</div>
-          <div class="duo-winrate">${d.wr}%</div>
-        </div>`).join('')}
-      </div>`;
-    }
+    html+=groupCard('🤝 Beste Duos',topDuos)+groupCard('👥 Beste Trios',topTrios)+groupCard('🔥 Beste Quartette',topQuartets);
 
     html+=`<div class="stats-card"><div class="stats-card-header">📋 Letzte Spiele</div>
       ${matches.slice(0,15).map(m=>{
