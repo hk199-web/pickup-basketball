@@ -386,6 +386,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
           <button class="seg-btn" data-mode="2">2v2</button>
           <button class="seg-btn active" data-mode="3">3v3</button>
           <button class="seg-btn" data-mode="4">4v4</button>
+          <button class="seg-btn" data-mode="5">5v5</button>
         </div>
       </div>
       <div>
@@ -414,7 +415,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
           <button class="balance-btn" data-balance="snake">🐍 Snake-Draft</button>
         </div>
         <div style="margin-top:8px;font-size:.75rem;color:var(--text3);line-height:1.5">
-          Beide Methoden achten auf Positions-Mix: max. 2 Spieler derselben Kategorie
+          Beide Methoden achten auf Positions-Mix: max. <span id="max-per-cat">2</span> Spieler derselben Kategorie
           (<span style="color:var(--guard)">Aufbau</span> ·
           <span style="color:var(--wing)">Flügel</span> ·
           <span style="color:var(--big)">Big</span>) pro Team.
@@ -1341,6 +1342,7 @@ async function confirmDelete(){
 document.querySelectorAll('#mode-group .seg-btn').forEach(b=>b.addEventListener('click',()=>{
   document.querySelectorAll('#mode-group .seg-btn').forEach(x=>x.classList.remove('active'));
   b.classList.add('active'); S.gameMode=+b.dataset.mode;
+  document.getElementById('max-per-cat').textContent=Math.max(2,Math.ceil(S.gameMode/2));
   S.manualAssign={}; computeSuggestion(); refreshBuilder();
 }));
 document.querySelectorAll('#assign-group .seg-btn').forEach(b=>b.addEventListener('click',()=>{
@@ -1516,7 +1518,7 @@ function jitter(arr){
 }
 
 /* Ausgeglichen: berücksichtigt Skill UND Positions-Kategorie.
-   Pro Team max. 2 Spieler derselben Kategorie (Aufbau / Flügel / Big),
+   Pro Team max. 2 Spieler derselben Kategorie (bei 5v5 max. 3; Aufbau / Flügel / Big),
    solange der Spielerpool das hergibt. */
 function buildBalanced(pool,t,m,method){
   const sorted=jitter([...pool].sort((a,b)=>skill(b)-skill(a)));
