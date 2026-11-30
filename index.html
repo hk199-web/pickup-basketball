@@ -212,6 +212,8 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 .rts-card.draw{border-color:var(--accent);background:rgba(247,127,0,.1)}
 .btn-lock.on{border-color:rgba(34,197,94,.5)!important;background:rgba(34,197,94,.1)!important;color:var(--green)!important}
 .rts-card.static{cursor:default}
+.rts-card.unpicked{opacity:.55;border-style:dashed}
+.rts-pick-hint{font-size:.72rem;color:var(--text3);margin-left:auto}
 .rts-outcome{font-size:.8rem;color:var(--text2);margin:-4px 0 14px;min-height:1.2em}
 .rts-header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .rts-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
@@ -463,7 +465,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
             </g>
           </g>
         </svg>
-        <span>Revanche – gleiche Teams</span>
+        <span id="btn-rematch-label">Revanche – gleiche Teams</span>
       </button>
       <button class="btn-secondary btn-lock" id="btn-lock" onclick="toggleLockTeams()">📌 Teams festlegen</button>
       <button class="btn-secondary" onclick="reroll()">🔀 Neu würfeln</button>
@@ -1657,6 +1659,8 @@ function renderResults(){
 
   // Revanche erst anbieten wenn die Runde abgeschlossen ist
   document.getElementById('btn-rematch').classList.toggle('hidden',!r.saved);
+  document.getElementById('btn-rematch-label').textContent=
+    r.teams.length>2?'Nächstes Spiel – gleiche Teams':'Revanche – gleiche Teams';
 
   body.innerHTML=r.teams.map((team,i)=>{
     const color=`var(${TEAM_COLORS[i]})`, bg=`var(${TEAM_COLORS[i]}-bg)`;
@@ -1781,7 +1785,8 @@ function voiceScores(target){
     if(!confirm('Spracheingabe: Dein Browser wandelt die Aufnahme in Text um. Chrome und Edge schicken sie dafür an Google bzw. Microsoft, Safari an Apple. Gesprochen wird nur das Ergebnis, z. B. „elf zu sieben“. Einverstanden?'))return;
     try{localStorage.setItem(VOICE_OK_KEY,'1');}catch(e){}
   }
-  const teamCount=target==='edit'?(S.editMatch?.teams.length||0):(S.lastResult?.teams.length||0);
+  const teamCount=target==='edit'?(S.editMatch?.teams.length||0):document.querySelectorAll('#result-team-select input').length;
+  if(target!=='edit'&&teamCount<2){showToast('Tippe zuerst die zwei Teams an, die gespielt haben','error');return;}
   if(!teamCount)return;
   const btn=document.getElementById(target==='edit'?'edit-voice-btn':'result-voice-btn');
   const label=btn.textContent;
@@ -1795,11 +1800,13 @@ function voiceScores(target){
     for(const a of alts){pts=parseSpokenScores(a,teamCount); if(pts){heard=a;break;}}
     if(!pts){showToast(`Nicht verstanden: „${heard}“ – z. B. „elf zu sieben“ sagen`,'error');return;}
     const sel=target==='edit'?'#edit-match-result input':'#result-team-select input';
+    const idx=[];
     document.querySelectorAll(sel).forEach((inp,i)=>{
       inp.value=pts[i];
-      if(target==='edit')setEditScore(i,String(pts[i])); else setResultScore(i,String(pts[i]));
+      const ti=target==='edit'?i:+inp.dataset.ti; idx.push(ti);
+      if(target==='edit')setEditScore(i,String(pts[i])); else setResultScore(ti,String(pts[i]));
     });
-    showToast(`Erkannt: ${pts.map((p,i)=>TEAM_NAMES[i]+' '+p).join(', ')} – bitte prüfen und speichern`,'success');
+    showToast(`Erkannt: ${pts.map((p,i)=>TEAM_NAMES[idx[i]]+' '+p).join(', ')} – bitte prüfen und speichern`,'success');
   };
   rec.onerror=ev=>{
     const msg=ev.error==='not-allowed'||ev.error==='service-not-allowed'?'Mikrofon nicht erlaubt – bitte in den Browser-Einstellungen freigeben'
@@ -1847,43 +1854,85 @@ function paintOutcome(cardSel,outcomeId,pts){
   return o;
 }
 
+/* Bei 3 oder 4 Teams spielen immer nur zwei gegeneinander: Im Ergebnis-Fenster
+   werden diese zwei angetippt, nur sie bekommen Punkte und werden gespeichert.
+   Das wartende Team zählt nicht als Spiel (result 'idle', nur lokal). */
+function resultPicked(){
+  const n=S.lastResult.teams.length;
+  return n<=2?[...Array(n).keys()]:S.matchResultForm.picked;
+}
 function openResultForm(){
   const r=S.lastResult; if(!r||r.saved)return;
-  S.matchResultForm={scores:new Array(r.teams.length).fill(null)};
-  document.getElementById('result-team-select').innerHTML=r.teams.map((team,i)=>
-    `<div class="rts-card static" id="rts-${i}">
-      <div class="rts-header">
-        <div class="rts-dot" style="background:var(${TEAM_COLORS[i]})"></div>
-        <div class="rts-name" style="color:var(${TEAM_COLORS[i]})">${TEAM_NAMES[i]}</div>
-      </div>
-      <div class="rts-players">${team.players.map(p=>esc(dispName(p))).join(', ')}</div>
-      <input class="form-input" type="number" inputmode="numeric" placeholder="Punkte" min="0" style="margin-top:8px"
-        oninput="setResultScore(${i},this.value)">
-    </div>`).join('');
-  paintOutcome('#result-team-select .rts-card','result-outcome',S.matchResultForm.scores);
+  const pre=(r.nextPick||[]).filter(i=>i>=0&&i<r.teams.length);
+  S.matchResultForm={scores:new Array(r.teams.length).fill(null), picked:pre.length===2?[...pre].sort((a,b)=>a-b):[]};
+  renderResultCards();
   document.getElementById('result-season-hint').textContent=
     S.activeSeason?`Wird gespeichert in: ${S.activeSeason.name}${lockedSeasonId()?' 📌':''}`:'Wird ohne Saison gespeichert';
   document.getElementById('result-voice-btn').classList.toggle('hidden',!SpeechRec);
   document.getElementById('result-overlay').classList.add('open');
 }
+function renderResultCards(){
+  const r=S.lastResult, f=S.matchResultForm, choose=r.teams.length>2, picked=resultPicked();
+  document.getElementById('result-team-select').innerHTML=r.teams.map((team,i)=>{
+    const on=picked.includes(i);
+    return `<div class="rts-card ${choose?'':'static'} ${choose&&!on?'unpicked':''}" id="rts-${i}" ${choose?`onclick="toggleResultPick(${i})"`:''}>
+      <div class="rts-header">
+        <div class="rts-dot" style="background:var(${TEAM_COLORS[i]})"></div>
+        <div class="rts-name" style="color:var(${TEAM_COLORS[i]})">${TEAM_NAMES[i]}</div>
+        ${choose?`<span class="rts-pick-hint">${on?'✓ hat gespielt':'antippen, wenn gespielt'}</span>`:''}
+      </div>
+      <div class="rts-players">${team.players.map(p=>esc(dispName(p))).join(', ')}</div>
+      ${on?`<input class="form-input" type="number" inputmode="numeric" placeholder="Punkte" min="0" style="margin-top:8px"
+        data-ti="${i}" value="${f.scores[i]??''}" onclick="event.stopPropagation()"
+        oninput="setResultScore(${i},this.value)">`:''}
+    </div>`;}).join('');
+  paintResultOutcome();
+}
+function toggleResultPick(i){
+  const f=S.matchResultForm;
+  if(f.picked.includes(i)){f.picked=f.picked.filter(x=>x!==i); f.scores[i]=null;}
+  else if(f.picked.length>=2){showToast('Es spielen nur zwei Teams – erst ein Team abwählen','error');return;}
+  else f.picked=[...f.picked,i].sort((a,b)=>a-b);
+  renderResultCards();
+}
+function resultOutcome(){
+  const picked=resultPicked();
+  if(picked.length!==2)return {picked,error:'Tippe die zwei Teams an, die gespielt haben'};
+  return {picked,...scoreOutcome(picked.map(i=>S.matchResultForm.scores[i]))};
+}
+function paintResultOutcome(){
+  const o=resultOutcome(), pts=o.picked.map(i=>S.matchResultForm.scores[i]);
+  document.querySelectorAll('#result-team-select .rts-card').forEach((c,i)=>{
+    const k=o.picked.indexOf(i), res=k>=0?o.results?.[k]:null;
+    c.classList.toggle('winner',res==='win');
+    c.classList.toggle('draw',res==='draw');
+    c.classList.toggle('loser',res==='loss');
+  });
+  document.getElementById('result-outcome').textContent=
+    o.winner!==undefined?`🏆 Sieger: ${TEAM_NAMES[o.picked[o.winner]]}`
+    :o.draw?`🤝 Unentschieden: ${o.picked.map(i=>TEAM_NAMES[i]).join(' und ')}`
+    :(o.picked.length===2&&pts.every(p=>p===null)?'':o.error);
+  return o;
+}
 function closeResultForm(){document.getElementById('result-overlay').classList.remove('open');}
 function setResultScore(i,v){
   S.matchResultForm.scores[i]=parseScore(v);
-  paintOutcome('#result-team-select .rts-card','result-outcome',S.matchResultForm.scores);
+  paintResultOutcome();
 }
 async function saveMatchResult(){
   const r=S.lastResult;
-  const pts=S.matchResultForm.scores;
-  const o=scoreOutcome(pts);
+  const o=resultOutcome();
   if(o.error){showToast(o.error,'error');return;}
-  const teams=r.teams.map((team,i)=>({
-    players:team.players,
-    score:pts[i],
-    result:o.results[i],
+  const played=o.picked.map((ti,k)=>({
+    players:r.teams[ti].players,
+    score:S.matchResultForm.scores[ti],
+    result:o.results[k],
   }));
+  // alle Teams lokal behalten, das wartende als 'idle'
+  const teams=r.teams.map((t,i)=>{const k=o.picked.indexOf(i); return k>=0?played[k]:{players:t.players,score:null,result:'idle'};});
   const btn=document.getElementById('save-result-btn'); btn.disabled=true;
   try{
-    await StorageService.saveMatch(r.gameMode,r.teamCount,r.assignMode,teams,S.activeSeason?.id);
+    await StorageService.saveMatch(r.gameMode,played.length,r.assignMode,played,S.activeSeason?.id);
     S.lastResult.saved=true;
     S.lastResult.teams=teams;
     // Verlierer-Team merken für die Schnellrotation
@@ -2021,6 +2070,9 @@ function rematch(){
   const winIdx=r.teams.findIndex(t=>t.result==='win');
   if(winIdx>=0)r.series[winIdx]++;
   const prevSeries=r.series;
+  // Bei 3+ Teams: nächstes Spiel Sieger gegen wartendes Team vorauswählen
+  const idleIdx=r.teams.findIndex(t=>t.result==='idle');
+  r.nextPick=r.teams.length>2&&winIdx>=0&&idleIdx>=0?[winIdx,idleIdx]:null;
 
   // Teams identisch übernehmen, Ergebnis zurücksetzen
   r.teams=r.teams.map(t=>({players:t.players,score:null,result:null}));
@@ -2030,12 +2082,14 @@ function rematch(){
   S.lastLoserIndex=null;
 
   renderResults();
-  showToast(`Revanche – Runde ${S.roundNumber} läuft ⚡`,'success');
+  showToast(r.teams.length>2?`Nächstes Spiel – Runde ${S.roundNumber} ⚡`:`Revanche – Runde ${S.roundNumber} läuft ⚡`,'success');
 }
 
 /* Nach jedem Wechsel wird das Ergebnis wieder erfassbar (neue Runde) */
 function markNewRound(){
   if(S.lastResult.saved){
+    const ts=S.lastResult.teams, w=ts.findIndex(t=>t.result==='win'), idle=ts.findIndex(t=>t.result==='idle');
+    S.lastResult.nextPick=ts.length>2&&w>=0&&idle>=0?[w,idle]:null;
     S.roundNumber++;
     S.lastResult.saved=false;
     S.lastResult.teams=S.lastResult.teams.map(t=>({players:t.players,score:null,result:null}));
